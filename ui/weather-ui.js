@@ -1,0 +1,373 @@
+(() => {
+  "use strict";
+
+  const surface = document.body.dataset.surface;
+  const trayBridge = {
+    postMessage(message) {
+      window.parent.postMessage({ source: "dap-tray-panel", type: "message", message }, "*");
+    },
+    onMessage(handler) {
+      const listener = (event) => {
+        if (event.source !== window.parent) return;
+        const payload = event.data;
+        if (payload?.source !== "dap-host" || payload.type !== "message") return;
+        handler(payload.message);
+      };
+      window.addEventListener("message", listener);
+      return () => window.removeEventListener("message", listener);
+    },
+  };
+  const bridge = surface === "tray" ? trayBridge : window.dapPalette;
+  const app = document.getElementById("app");
+  const liveStatus = document.getElementById("live-status");
+  let model = { cities: [], primaryId: null, selectedId: null, maxCities: 8 };
+  let latestError = null;
+  let searchTimer = null;
+
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+
+  const send = (message) => bridge?.postMessage?.(message);
+  const announce = (text) => {
+    if (liveStatus) liveStatus.textContent = text;
+  };
+
+  const icon = (kind, isDay, label) => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "weather-icon");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", label || "날씨");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    const symbol = kind === "clear" ? (isDay ? "clear-day" : "clear-night") : kind || "overcast";
+    use.setAttribute("href", `../assets/weather-symbols.svg#${symbol}`);
+    svg.append(use);
+    return svg;
+  };
+
+  const relativeTime = (timestamp) => {
+    if (!timestamp) return "아직 갱신되지 않음";
+    const minutes = Math.max(0, Math.round((Date.now() - timestamp) / 60000));
+    if (minutes < 1) return "방금 갱신";
+    if (minutes < 60) return `${minutes}분 전 갱신`;
+    return `${Math.floor(minutes / 60)}시간 전 갱신`;
+  };
+
+  const temperatureText = (value) => value === null || value === undefined ? "–" : `${value}°`;
+  const weatherCity = (id) => model.cities.find((city) => city.id === id);
+  const localTime = (city) => {
+    try {
+      return new Intl.DateTimeFormat("ko-KR", {
+        timeZone: city.timezone === "auto" ? undefined : city.timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date());
+    } catch {
+      return "";
+    }
+  };
+
+  function renderTray() {
+    const empty = document.getElementById("tray-empty");
+    const weather = document.getElementById("tray-weather");
+    const primary = weatherCity(model.primaryId) || model.cities[0];
+    empty.hidden = Boolean(primary);
+    weather.hidden = !primary;
+    app.className = "app tray-app";
+    if (!primary) return;
+
+    const snapshot = primary.snapshot;
+    if (snapshot) {
+      app.classList.add(`theme-${snapshot.kind}`);
+      if (!snapshot.isDay) app.classList.add("theme-night");
+      if (snapshot.temperatureFlag !== "normal") app.classList.add(`flag-${snapshot.temperatureFlag}`);
+    }
+
+    const primaryCard = document.getElementById("primary-card");
+    primaryCard.replaceChildren();
+    const copy = el("div");
+    copy.append(
+      el("div", "tray-place", `${primary.name}${localTime(primary) ? ` · ${localTime(primary)}` : ""}`),
+      el("div", "tray-temp", temperatureText(snapshot?.temperature)),
+      el("div", "tray-condition",
+        snapshot
+          ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
+          : "날씨를 불러오는 중…"),
+    );
+    primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label));
+    primaryCard.setAttribute("aria-label", `${primary.name} 상세 날씨 보기`);
+    primaryCard.onclick = () => send({ type: "selectCity", cityId: primary.id });
+
+    const minis = document.getElementById("mini-cities");
+    minis.replaceChildren();
+    for (const city of model.cities.filter((item) => item.id !== primary.id)) {
+      const button = el("button", "mini-city");
+      button.type = "button";
+      button.append(el("span", "", city.name), el("strong", "", temperatureText(city.snapshot?.temperature)));
+      button.setAttribute("aria-label", `${city.name} ${temperatureText(city.snapshot?.temperature)} 상세 보기`);
+      button.onclick = () => send({ type: "selectCity", cityId: city.id });
+      minis.append(button);
+    }
+    document.getElementById("tray-updated").textContent = snapshot
+      ? `${relativeTime(snapshot.updatedAt)}${snapshot.stale ? " · 오래된 정보" : ""}`
+      : "날씨를 불러오는 중…";
+  }
+
+  function card(city, index) {
+    const wrapper = el(
+      "article",
+      `city-card kind-${city.snapshot?.kind || "overcast"} flag-${city.snapshot?.temperatureFlag || "normal"}`,
+    );
+    wrapper.setAttribute("role", "listitem");
+    if (city.id === model.selectedId) wrapper.classList.add("selected");
+    if (city.snapshot && !city.snapshot.isDay) wrapper.classList.add("night");
+
+    const button = el("button", "city-card-main");
+    button.type = "button";
+    button.setAttribute("aria-pressed", city.id === model.selectedId ? "true" : "false");
+    button.setAttribute("aria-label", `${city.name} 상세 날씨 선택`);
+    const top = el("div", "city-card-top");
+    top.append(el("span", "city-card-name", city.name));
+    const badges = el("span");
+    if (city.primary) badges.append(el("span", "primary-badge", "기본"));
+    if (city.snapshot?.temperatureFlag === "hot") badges.append(el("span", "temperature-badge", "더움"));
+    if (city.snapshot?.temperatureFlag === "cold") badges.append(el("span", "temperature-badge", "추움"));
+    top.append(badges);
+    button.append(
+      top,
+      el("div", "city-card-temp", temperatureText(city.snapshot?.temperature)),
+      el("div", "city-card-state", city.snapshot
+        ? `${city.snapshot.label} · ${temperatureText(city.snapshot.days?.[0]?.low)} / ${temperatureText(city.snapshot.days?.[0]?.high)}`
+        : "날씨를 불러오는 중…"),
+    );
+    button.onclick = () => send({ type: "selectCity", cityId: city.id });
+
+    const menu = el("div", "city-card-menu");
+    const up = el("button", "", "↑");
+    up.type = "button";
+    up.title = "앞으로 이동";
+    up.setAttribute("aria-label", `${city.name} 앞으로 이동`);
+    up.disabled = index === 0;
+    up.onclick = () => send({ type: "reorder", cityId: city.id, direction: "up" });
+    const down = el("button", "", "↓");
+    down.type = "button";
+    down.title = "뒤로 이동";
+    down.setAttribute("aria-label", `${city.name} 뒤로 이동`);
+    down.disabled = index === model.cities.length - 1;
+    down.onclick = () => send({ type: "reorder", cityId: city.id, direction: "down" });
+    menu.append(up, down);
+    wrapper.append(button, menu);
+    return wrapper;
+  }
+
+  function metric(label, value) {
+    const node = el("div", "metric");
+    node.append(el("span", "", label), el("strong", "", value));
+    return node;
+  }
+
+  function forecastLabel(date, index) {
+    if (index === 0) return "오늘";
+    if (index === 1) return "내일";
+    if (index === 2) return "모레";
+    try {
+      return new Intl.DateTimeFormat("ko-KR", { weekday: "short" }).format(new Date(`${date}T12:00:00`));
+    } catch {
+      return date;
+    }
+  }
+
+  function renderDetail() {
+    const target = document.getElementById("detail");
+    const city = weatherCity(model.selectedId) || weatherCity(model.primaryId) || model.cities[0];
+    target.replaceChildren();
+    if (!city) return;
+    const snap = city.snapshot;
+    if (!snap) {
+      const loading = el("div", "empty-state");
+      loading.append(el("h2", "", `${city.name} 날씨를 불러오는 중…`));
+      target.append(loading);
+      return;
+    }
+    const scene = el(
+      "article",
+      `weather-scene kind-${snap.kind} flag-${snap.temperatureFlag}${snap.isDay ? "" : " night"}`,
+    );
+    const top = el("div", "scene-top");
+    const place = el("div");
+    place.append(
+      el("div", "scene-place", city.name),
+        el("div", "scene-location", [
+          city.admin1,
+          city.country,
+          localTime(city) ? `현지 ${localTime(city)}` : "",
+        ].filter(Boolean).join(" · ")),
+    );
+    top.append(place, icon(snap.kind, snap.isDay, snap.label));
+
+    const current = el("div", "current-row");
+    const copy = el("div", "current-copy");
+    const labels = el("div", "current-label", snap.label);
+    if (snap.temperatureFlag === "hot") labels.append(" · 더움");
+    if (snap.temperatureFlag === "cold") labels.append(" · 추움");
+    copy.append(labels, el("div", "current-apparent", `체감 ${temperatureText(snap.apparentTemperature)} · ${relativeTime(snap.updatedAt)}`));
+    current.append(el("div", "current-temperature", temperatureText(snap.temperature)), copy);
+
+    const metrics = el("div", "metrics");
+    metrics.append(
+      metric("습도", snap.humidity === null ? "–" : `${snap.humidity}%`),
+      metric("바람", snap.windSpeed === null ? "–" : `${snap.windSpeed} km/h`),
+      metric("강수확률", snap.precipitationProbability === null ? "–" : `${snap.precipitationProbability}%`),
+    );
+    const forecast = el("div", "forecast");
+    for (const [index, day] of (snap.days || []).entries()) {
+      const item = el("div", "forecast-day");
+      item.append(
+        el("span", "", `${forecastLabel(day.date, index)} · ${day.label}`),
+        el("strong", "", `${temperatureText(day.low)} / ${temperatureText(day.high)}`),
+      );
+      forecast.append(item);
+    }
+    scene.append(top, current, metrics, forecast);
+
+    const actions = el("div", "detail-actions");
+    const refresh = el("button", "button", "이 도시 새로고침");
+    refresh.type = "button";
+    refresh.onclick = () => send({ type: "refresh", cityId: city.id });
+    const primary = el("button", "button", city.primary ? "기본 도시" : "기본 도시로");
+    primary.type = "button";
+    primary.disabled = city.primary;
+    primary.onclick = () => send({ type: "setPrimary", cityId: city.id });
+    const remove = el("button", "button", "도시 삭제");
+    remove.type = "button";
+    remove.onclick = () => {
+      if (window.confirm(`${city.name}을(를) 관심 도시에서 삭제할까요?`)) {
+        send({ type: "removeCity", cityId: city.id });
+      }
+    };
+    actions.append(refresh, primary, remove);
+    scene.append(actions);
+
+    if (snap.stale) scene.append(el("p", "detail-error", "45분 이상 지난 정보예요. 마지막 성공 데이터를 표시하고 있습니다."));
+    if (latestError?.cityId === city.id) scene.append(el("p", "detail-error", latestError.message));
+    target.append(scene);
+  }
+
+  function renderPalette() {
+    const empty = document.getElementById("empty");
+    const grid = document.getElementById("city-grid");
+    const count = document.getElementById("city-count");
+    count.textContent = `${model.cities.length} / ${model.maxCities}`;
+    empty.hidden = model.cities.length > 0;
+    grid.replaceChildren(...model.cities.map(card));
+    renderDetail();
+  }
+
+  function showSearch(force) {
+    const panel = document.getElementById("search-panel");
+    const willShow = force === undefined ? panel.hidden : Boolean(force);
+    panel.hidden = !willShow;
+    if (willShow) {
+      const input = document.getElementById("city-query");
+      window.setTimeout(() => input.focus(), 0);
+    }
+  }
+
+  function renderSearchResults(message) {
+    const status = document.getElementById("search-status");
+    const list = document.getElementById("search-results");
+    list.replaceChildren();
+    if (!message.results?.length) {
+      status.textContent = "검색 결과가 없어요. 도시 이름을 다르게 입력해 보세요.";
+      return;
+    }
+    status.textContent = `${message.results.length}개 도시를 찾았어요.`;
+    for (const city of message.results) {
+      const item = el("li");
+      const button = el("button", "search-result");
+      button.type = "button";
+      button.append(
+        el("strong", "", city.name),
+        el("span", "", [city.admin1, city.country].filter(Boolean).join(" · ")),
+      );
+      button.onclick = () => {
+        send({ type: "addCity", city });
+        status.textContent = `${city.name}을(를) 추가하는 중…`;
+      };
+      item.append(button);
+      list.append(item);
+    }
+  }
+
+  function onMessage(message) {
+    if (!message || typeof message !== "object") return;
+    if (message.type === "state") {
+      model = message.state || model;
+      latestError = message.error || (message.refreshedCityId ? null : latestError);
+      app.setAttribute("aria-busy", message.loadingCityId ? "true" : "false");
+      if (surface === "tray") renderTray();
+      else {
+        renderPalette();
+        if (message.addMode) showSearch(true);
+      }
+      if (message.notice) announce(message.notice);
+      if (message.error?.message) announce(message.error.message);
+    } else if (surface === "palette" && message.type === "searchLoading") {
+      document.getElementById("search-status").textContent = "도시를 찾는 중…";
+      document.getElementById("search-results").replaceChildren();
+    } else if (surface === "palette" && message.type === "searchResults") {
+      renderSearchResults(message);
+    } else if (surface === "palette" && message.type === "searchError") {
+      document.getElementById("search-status").textContent = message.message;
+    } else if (message.type === "error") {
+      announce(message.message || "요청을 처리하지 못했어요.");
+      if (surface === "palette") document.getElementById("search-status").textContent = message.message;
+    }
+  }
+
+  if (!bridge) {
+    app.setAttribute("aria-busy", "false");
+    announce("DAP Weather 브리지를 사용할 수 없습니다.");
+    return;
+  }
+
+  bridge.onMessage(onMessage);
+  if (surface === "tray") {
+    document.getElementById("refresh-all").onclick = () => send({ type: "refresh" });
+    document.getElementById("open-add").onclick = () => send({ type: "openAddCity" });
+    document.getElementById("tray-empty-add").onclick = () => send({ type: "openAddCity" });
+    document.getElementById("open-details").onclick = () => send({ type: "openDetails", cityId: model.primaryId });
+  } else {
+    document.getElementById("close").onclick = () => window.dapPalette.close();
+    document.getElementById("refresh-all").onclick = () => send({ type: "refresh" });
+    document.getElementById("toggle-search").onclick = () => showSearch();
+    document.getElementById("empty-add").onclick = () => showSearch(true);
+    const form = document.getElementById("search-form");
+    const input = document.getElementById("city-query");
+    const runSearch = () => {
+      const query = input.value.trim();
+      if (query.length < 2) {
+        document.getElementById("search-status").textContent = "두 글자 이상 입력해 주세요.";
+        return;
+      }
+      send({ type: "searchCity", query });
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      runSearch();
+    };
+    input.oninput = () => {
+      window.clearTimeout(searchTimer);
+      if (input.value.trim().length < 2) return;
+      searchTimer = window.setTimeout(runSearch, 450);
+    };
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") window.dapPalette.close();
+    });
+  }
+  send({ type: "ready", surface });
+})();

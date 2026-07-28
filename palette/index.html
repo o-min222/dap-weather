@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Weather</title>
+    <link rel="stylesheet" href="../ui/weather.css">
+  </head>
+  <body data-surface="palette">
+    <main id="app" class="app" aria-busy="true">
+      <header class="app-header">
+        <div>
+          <p class="eyebrow">DAP WEATHER</p>
+          <h1>관심 도시 날씨</h1>
+        </div>
+        <div class="header-actions">
+          <button id="refresh-all" class="icon-button" type="button" aria-label="모든 도시 새로고침" title="새로고침">↻</button>
+          <button id="toggle-search" class="button primary" type="button">도시 추가</button>
+          <button id="close" class="icon-button" type="button" aria-label="닫기" title="닫기">×</button>
+        </div>
+      </header>
+
+      <section id="search-panel" class="search-panel" hidden aria-label="도시 검색">
+        <form id="search-form" class="search-form">
+          <label class="sr-only" for="city-query">도시 검색</label>
+          <input id="city-query" autocomplete="off" maxlength="80" placeholder="도시 이름을 입력하세요 (예: 부산, Tokyo)">
+          <button class="button primary" type="submit">검색</button>
+        </form>
+        <p id="search-status" class="muted" role="status"></p>
+        <ul id="search-results" class="search-results"></ul>
+      </section>
+
+      <section aria-labelledby="cities-title">
+        <div class="section-heading">
+          <h2 id="cities-title">내 도시</h2>
+          <span id="city-count" class="count">0 / 8</span>
+        </div>
+        <div id="empty" class="empty-state">
+          <img src="../assets/weather.svg" alt="">
+          <h2>첫 도시를 등록해 보세요</h2>
+          <p>IP 위치를 사용하지 않아요. 관심 있는 도시만 직접 선택할 수 있습니다.</p>
+          <button id="empty-add" class="button primary" type="button">도시 검색</button>
+        </div>
+        <div id="city-grid" class="city-grid" role="list"></div>
+      </section>
+
+      <section id="detail" class="detail" aria-live="polite"></section>
+      <p id="live-status" class="sr-only" aria-live="polite"></p>
+    </main>
+    <script src="../ui/weather-ui.js"></script>
+  </body>
+</html>
