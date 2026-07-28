@@ -159,7 +159,9 @@ test("activate는 필요한 DAP 표면과 AI 컨텍스트를 등록하고 정리
   };
   const cleanup = activate(ctx);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.ok(registrations.some(([type, spec]) => type === "tray" && spec.page === "tray/index.html"));
+  assert.ok(registrations.some(
+    ([type, spec]) => type === "tray" && spec.page === "tray/index.html" && spec.height === 210,
+  ));
   assert.ok(registrations.some(([type, spec]) => type === "context" && spec.id === "weather_snapshot"));
   assert.ok(registrations.some(([type, spec]) => type === "radial" && spec.actionId === "openPalette"));
   const command = registrations.find(([type]) => type === "command")[1];

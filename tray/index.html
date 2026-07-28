@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0e5cc6">
     <title>Weather 요약</title>
     <link rel="stylesheet" href="../ui/weather.css">
   </head>
@@ -14,12 +15,20 @@
           <h1>오늘의 날씨</h1>
         </div>
         <div class="header-actions">
-          <button id="refresh-all" class="icon-button light" type="button" aria-label="새로고침" title="새로고침">↻</button>
-          <button id="open-add" class="icon-button light" type="button" aria-label="도시 추가" title="도시 추가">＋</button>
+          <button id="refresh-all" class="icon-button light" type="button" aria-label="새로고침" title="새로고침">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/>
+            </svg>
+          </button>
+          <button id="open-add" class="icon-button light" type="button" aria-label="도시 추가" title="도시 추가">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+          </button>
         </div>
       </header>
       <section id="tray-empty" class="tray-empty">
-        <img src="../assets/weather.svg" alt="">
+        <img src="../assets/weather.svg" width="50" height="50" alt="">
         <div>
           <strong>관심 도시를 추가하세요</strong>
           <p>원하는 지역의 날씨를 한눈에 확인할 수 있어요.</p>
@@ -28,7 +37,15 @@
       </section>
       <section id="tray-weather" hidden>
         <button id="primary-card" class="primary-weather-card" type="button"></button>
-        <div id="mini-cities" class="mini-cities" aria-label="다른 관심 도시"></div>
+        <div id="mini-carousel" class="mini-carousel" hidden>
+          <button id="mini-prev" class="carousel-button carousel-prev" type="button" aria-label="이전 도시" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <div id="mini-cities" class="mini-cities" role="group" aria-label="다른 관심 도시"></div>
+          <button id="mini-next" class="carousel-button carousel-next" type="button" aria-label="다음 도시" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </div>
         <div class="tray-footer">
           <span id="tray-updated" class="tray-updated"></span>
           <button id="open-details" class="text-button" type="button">자세히 보기 →</button>

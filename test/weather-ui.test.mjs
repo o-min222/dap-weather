@@ -10,6 +10,10 @@ class FakeElement {
     this.attributes = {};
     this.className = "";
     this.hidden = false;
+    this.disabled = false;
+    this.scrollLeft = 0;
+    this.clientWidth = 320;
+    this.scrollWidth = 640;
     this.textContent = "";
     this.dataset = {};
     this.classList = {
@@ -32,6 +36,12 @@ class FakeElement {
     this.append(...children);
   }
 
+  scrollBy(options) {
+    this.lastScrollBehavior = options?.behavior;
+    this.scrollLeft += Number(options?.left || 0);
+    this.onscroll?.();
+  }
+
   setAttribute(name, value) {
     this.attributes[name] = String(value);
   }
@@ -41,9 +51,10 @@ function allText(node) {
   return [node.textContent, ...node.children.map(allText)].join(" ");
 }
 
-async function createTrayHarness() {
+async function createTrayHarness(reducedMotion = false) {
   const ids = [
-    "app", "tray-empty", "tray-weather", "primary-card", "mini-cities", "tray-updated",
+    "app", "tray-empty", "tray-weather", "primary-card", "mini-carousel", "mini-cities",
+    "mini-prev", "mini-next", "tray-updated",
     "refresh-all", "open-add", "tray-empty-add", "open-details", "live-status",
   ];
   const elements = Object.fromEntries(ids.map((id) => [id, new FakeElement()]));
@@ -53,6 +64,7 @@ async function createTrayHarness() {
   const parent = { postMessage() {} };
   const window = {
     parent,
+    matchMedia() { return { matches: reducedMotion }; },
     addEventListener(type, listener) { listeners.set(type, listener); },
     removeEventListener() {},
   };
@@ -136,6 +148,41 @@ test("snapshot 없는 기본 도시의 tray 카드가 오류와 오프라인 상
   assert.match(allText(harness.elements["primary-card"]), /네트워크 연결을 확인해 주세요/u);
   assert.match(harness.elements["tray-updated"].textContent, /오프라인/u);
   assert.doesNotMatch(allText(harness.elements["primary-card"]), /불러오는 중/u);
+});
+
+test("관심 도시가 많으면 tray 도시 목록을 좌우 캐러셀로 탐색한다", async () => {
+  const harness = await createTrayHarness();
+  const cities = ["seoul", "busan", "tokyo", "paris", "london"].map((id, index) => ({
+    id,
+    name: id,
+    timezone: "UTC",
+    primary: index === 0,
+    snapshot: null,
+  }));
+  harness.sendState({
+    ...failedCityState,
+    errorsByCity: {},
+    cities,
+  });
+
+  assert.equal(harness.elements["mini-carousel"].hidden, false);
+  assert.equal(harness.elements["mini-prev"].hidden, false);
+  assert.equal(harness.elements["mini-next"].hidden, false);
+  assert.equal(harness.elements["mini-prev"].disabled, true);
+
+  harness.elements["mini-next"].onclick();
+  assert.ok(harness.elements["mini-cities"].scrollLeft > 0);
+  assert.equal(harness.elements["mini-prev"].disabled, false);
+  assert.equal(harness.elements["mini-cities"].lastScrollBehavior, "smooth");
+
+  const reducedHarness = await createTrayHarness(true);
+  reducedHarness.sendState({
+    ...failedCityState,
+    errorsByCity: {},
+    cities,
+  });
+  reducedHarness.elements["mini-next"].onclick();
+  assert.equal(reducedHarness.elements["mini-cities"].lastScrollBehavior, "auto");
 });
 
 test("snapshot 없는 선택 도시의 상세 패널이 오류와 재시도 동작을 표시한다", async () => {

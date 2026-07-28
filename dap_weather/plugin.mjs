@@ -607,7 +607,7 @@ export function activate(ctx) {
     trayPanel = ctx.trayPanel.register({
       id: "weather-summary",
       page: "tray/index.html",
-      height: 310,
+      height: 210,
       priority: 10,
     });
     trayOff = trayPanel.onMessage((message) => void onPanelMessage(message, trayPanel));

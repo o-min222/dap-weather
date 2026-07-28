@@ -29,6 +29,7 @@
     errorsByCity: {},
   };
   let searchTimer = null;
+  let carouselResizeObserver = null;
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -42,11 +43,16 @@
     if (liveStatus) liveStatus.textContent = text;
   };
 
-  const icon = (kind, isDay, label) => {
+  const icon = (kind, isDay, label, decorative = false) => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "weather-icon");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", label || "날씨");
+    svg.setAttribute("focusable", "false");
+    if (decorative) {
+      svg.setAttribute("aria-hidden", "true");
+    } else {
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", label || "날씨");
+    }
     const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
     const symbol = kind === "clear" ? (isDay ? "clear-day" : "clear-night") : kind || "overcast";
     use.setAttribute("href", `../assets/weather-symbols.svg#${symbol}`);
@@ -110,18 +116,49 @@
           ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · 체감 ${temperatureText(snapshot.apparentTemperature)} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
           : cityAvailabilityText(primary)),
     );
-    primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label));
+    primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label, true));
     primaryCard.setAttribute("aria-label", `${primary.name} 상세 날씨 보기`);
     primaryCard.onclick = () => send({ type: "selectCity", cityId: primary.id });
 
+    const carousel = document.getElementById("mini-carousel");
     const minis = document.getElementById("mini-cities");
+    const previous = document.getElementById("mini-prev");
+    const next = document.getElementById("mini-next");
+    const secondaryCities = model.cities.filter((item) => item.id !== primary.id);
     minis.replaceChildren();
-    for (const city of model.cities.filter((item) => item.id !== primary.id)) {
+    minis.scrollLeft = 0;
+    carousel.hidden = secondaryCities.length === 0;
+    const showCarouselControls = secondaryCities.length > 3;
+    carousel.className = `mini-carousel${showCarouselControls ? " has-controls" : ""}`;
+    previous.hidden = !showCarouselControls;
+    next.hidden = !showCarouselControls;
+    previous.disabled = true;
+    next.disabled = !showCarouselControls;
+    const updateCarouselButtons = () => {
+      if (!showCarouselControls) return;
+      previous.disabled = minis.scrollLeft <= 1;
+      next.disabled = minis.scrollLeft + minis.clientWidth >= minis.scrollWidth - 1;
+    };
+    const moveCarousel = (direction) => {
+      const distance = Math.max(90, minis.clientWidth - 52);
+      const reduceMotion = typeof window.matchMedia === "function"
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      minis.scrollBy({ left: direction * distance, behavior: reduceMotion ? "auto" : "smooth" });
+    };
+    previous.onclick = () => moveCarousel(-1);
+    next.onclick = () => moveCarousel(1);
+    minis.onscroll = updateCarouselButtons;
+    carouselResizeObserver?.disconnect();
+    carouselResizeObserver = typeof ResizeObserver === "function"
+      ? new ResizeObserver(updateCarouselButtons)
+      : null;
+    carouselResizeObserver?.observe(minis);
+    for (const city of secondaryCities) {
       const button = el("button", "mini-city");
       button.type = "button";
       const summary = el("span", "mini-summary");
       summary.append(
-        icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label),
+        icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label, true),
         el("span", "", city.snapshot?.label || cityAvailabilityText(city, true)),
       );
       button.append(
@@ -136,6 +173,7 @@
       button.onclick = () => send({ type: "selectCity", cityId: city.id });
       minis.append(button);
     }
+    updateCarouselButtons();
     document.getElementById("tray-updated").textContent = snapshot
       ? `${relativeTime(snapshot.updatedAt)}${snapshot.stale ? " · 오래된 정보" : ""}`
       : model.errorsByCity?.[primary.id]
@@ -161,33 +199,20 @@
     top.append(el("span", "city-card-name", city.name));
     const badges = el("span");
     if (city.primary) badges.append(el("span", "primary-badge", "기본"));
-    if (city.snapshot?.temperatureFlag === "hot") badges.append(el("span", "temperature-badge", "더움"));
-    if (city.snapshot?.temperatureFlag === "cold") badges.append(el("span", "temperature-badge", "추움"));
+    if (city.id === model.selectedId) badges.append(el("span", "selected-badge", "선택됨"));
     top.append(badges);
+    const weather = el("div", "city-card-weather");
+    weather.append(
+      icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label, true),
+      el("div", "city-card-temp", temperatureText(city.snapshot?.temperature)),
+    );
     button.append(
       top,
-      el("div", "city-card-temp", temperatureText(city.snapshot?.temperature)),
-      el("div", "city-card-state", city.snapshot
-        ? `${city.snapshot.label} · ${temperatureText(city.snapshot.days?.[0]?.low)} / ${temperatureText(city.snapshot.days?.[0]?.high)}`
-        : cityAvailabilityText(city)),
+      weather,
+      el("div", "city-card-state", city.snapshot?.label || cityAvailabilityText(city, true)),
     );
     button.onclick = () => send({ type: "selectCity", cityId: city.id });
-
-    const menu = el("div", "city-card-menu");
-    const up = el("button", "", "↑");
-    up.type = "button";
-    up.title = "앞으로 이동";
-    up.setAttribute("aria-label", `${city.name} 앞으로 이동`);
-    up.disabled = index === 0;
-    up.onclick = () => send({ type: "reorder", cityId: city.id, direction: "up" });
-    const down = el("button", "", "↓");
-    down.type = "button";
-    down.title = "뒤로 이동";
-    down.setAttribute("aria-label", `${city.name} 뒤로 이동`);
-    down.disabled = index === model.cities.length - 1;
-    down.onclick = () => send({ type: "reorder", cityId: city.id, direction: "down" });
-    menu.append(up, down);
-    wrapper.append(button, menu);
+    wrapper.append(button);
     if (model.errorsByCity[city.id]) {
       wrapper.append(el("p", "city-card-error", model.errorsByCity[city.id]));
     }
@@ -249,15 +274,25 @@
           localTime(city) ? `현지 ${localTime(city)}` : "",
         ].filter(Boolean).join(" · ")),
     );
-    top.append(place, icon(snap.kind, snap.isDay, snap.label));
+    top.append(place);
 
     const current = el("div", "current-row");
     const copy = el("div", "current-copy");
     const labels = el("div", "current-label", snap.label);
     if (snap.temperatureFlag === "hot") labels.append(" · 더움");
     if (snap.temperatureFlag === "cold") labels.append(" · 추움");
-    copy.append(labels, el("div", "current-apparent", `체감 ${temperatureText(snap.apparentTemperature)} · ${relativeTime(snap.updatedAt)}`));
-    current.append(el("div", "current-temperature", temperatureText(snap.temperature)), copy);
+    copy.append(
+      labels,
+      el(
+        "div",
+        "current-range",
+        `최저 ${temperatureText(snap.days?.[0]?.low)} · 최고 ${temperatureText(snap.days?.[0]?.high)}`,
+      ),
+      el("div", "current-apparent", `체감 ${temperatureText(snap.apparentTemperature)} · ${relativeTime(snap.updatedAt)}`),
+    );
+    const currentIcon = icon(snap.kind, snap.isDay, snap.label, true);
+    currentIcon.classList.add("current-icon");
+    current.append(el("div", "current-temperature", temperatureText(snap.temperature)), copy, currentIcon);
 
     const metrics = el("div", "metrics");
     metrics.append(
@@ -268,30 +303,50 @@
     const forecast = el("div", "forecast");
     for (const [index, day] of (snap.days || []).entries()) {
       const item = el("div", "forecast-day");
+      const dayIcon = icon(day.kind, true, day.label, true);
+      dayIcon.classList.add("forecast-icon");
+      const precipitation = el(
+        "span",
+        "forecast-precipitation",
+        Number(day.precipitationProbability) > 0 ? `${day.precipitationProbability}%` : "\u00a0",
+      );
+      if (Number(day.precipitationProbability) <= 0) precipitation.setAttribute("aria-hidden", "true");
       item.append(
-        el("span", "", `${forecastLabel(day.date, index)} · ${day.label}`),
+        el("span", "forecast-label", forecastLabel(day.date, index)),
+        dayIcon,
+        el("span", "forecast-condition", day.label),
+        precipitation,
         el("strong", "", `${temperatureText(day.low)} / ${temperatureText(day.high)}`),
       );
       forecast.append(item);
     }
-    scene.append(top, current, metrics, forecast);
+    scene.append(top, current, forecast, metrics);
 
     const actions = el("div", "detail-actions");
-    const refresh = el("button", "button", "이 도시 새로고침");
+    const cityIndex = model.cities.findIndex((item) => item.id === city.id);
+    const refresh = el("button", "button detail-refresh", "이 도시 새로고침");
     refresh.type = "button";
     refresh.onclick = () => send({ type: "refresh", cityId: city.id });
-    const primary = el("button", "button", city.primary ? "기본 도시" : "기본 도시로");
+    const primary = el("button", "button detail-primary", city.primary ? "기본 도시" : "기본 도시로");
     primary.type = "button";
     primary.disabled = city.primary;
     primary.onclick = () => send({ type: "setPrimary", cityId: city.id });
-    const remove = el("button", "button", "도시 삭제");
+    const moveUp = el("button", "button detail-reorder", "앞으로 이동");
+    moveUp.type = "button";
+    moveUp.disabled = cityIndex <= 0;
+    moveUp.onclick = () => send({ type: "reorder", cityId: city.id, direction: "up" });
+    const moveDown = el("button", "button detail-reorder", "뒤로 이동");
+    moveDown.type = "button";
+    moveDown.disabled = cityIndex < 0 || cityIndex === model.cities.length - 1;
+    moveDown.onclick = () => send({ type: "reorder", cityId: city.id, direction: "down" });
+    const remove = el("button", "button detail-remove", "도시 삭제");
     remove.type = "button";
     remove.onclick = () => {
       if (window.confirm(`${city.name}을(를) 관심 도시에서 삭제할까요?`)) {
         send({ type: "removeCity", cityId: city.id });
       }
     };
-    actions.append(refresh, primary, remove);
+    actions.append(refresh, primary, moveUp, moveDown, remove);
     scene.append(actions);
 
     if (snap.stale) scene.append(el("p", "detail-error", "45분 이상 지난 정보예요. 마지막 성공 데이터를 표시하고 있습니다."));
@@ -313,6 +368,7 @@
     const panel = document.getElementById("search-panel");
     const willShow = force === undefined ? panel.hidden : Boolean(force);
     panel.hidden = !willShow;
+    document.getElementById("toggle-search")?.setAttribute("aria-expanded", String(willShow));
     if (willShow) {
       const input = document.getElementById("city-query");
       window.setTimeout(() => input.focus(), 0);
