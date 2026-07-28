@@ -138,7 +138,7 @@ function publicSnapshot(snapshot, now = Date.now()) {
   return { ...snapshot, stale: now - snapshot.updatedAt >= STALE_MS };
 }
 
-function publicState(state, selectedId = null, now = Date.now()) {
+function publicState(state, selectedId = null, now = Date.now(), runtime = {}) {
   return {
     maxCities: MAX_CITIES,
     cities: state.cities.map((city, index) => ({
@@ -151,6 +151,8 @@ function publicState(state, selectedId = null, now = Date.now()) {
     selectedId: state.cities.some((city) => city.id === selectedId)
       ? selectedId
       : state.primaryId,
+    loadingCityIds: [...(runtime.loadingCityIds || [])],
+    errorsByCity: Object.fromEntries(runtime.errorsByCity || []),
   };
 }
 
@@ -264,18 +266,14 @@ function compactContext(state, now = Date.now()) {
   const entries = ordered.map((city) => {
     const snap = state.snapshots[city.id];
     const today = snap.days?.[0];
-    const stale = now - snap.updatedAt >= STALE_MS ? "·오래됨" : "";
-    const primary = city.id === state.primaryId ? "기본 " : "";
-    return `${primary}${city.name} ${snap.temperature}° ${snap.label} ${today?.low ?? "?"}~${today?.high ?? "?"}°${stale}`;
+    const freshness = now - snap.updatedAt >= STALE_MS ? "오래됨" : "최신";
+    const primary = city.id === state.primaryId ? "*" : "";
+    const name = [...city.name].slice(0, 6).join("");
+    const updated = new Date(snap.updatedAt).toISOString().slice(11, 16);
+    return `${primary}${name} ${snap.temperature}°${String(snap.label).slice(0, 4)} ${today?.low ?? "?"}~${today?.high ?? "?"}° ${updated} ${freshness}`;
   });
-  const prefix = "날씨(관련된 외출·옷차림·우산·일정·비교 질문에만 활용, 무관한 대화에서는 언급 금지): ";
-  let result = prefix;
-  for (const entry of entries) {
-    const next = `${result === prefix ? "" : " / "}${entry}`;
-    if ((result + next).length > 300) break;
-    result += next;
-  }
-  return result.slice(0, 300);
+  const prefix = "날씨(외출·옷·우산·일정·비교에만 활용;무관한 대화에서는 언급 금지):";
+  return `${prefix}${entries.join("/")}`.slice(0, 300);
 }
 
 function extractRequestedCity(text, cities) {
@@ -324,6 +322,8 @@ export function activate(ctx) {
   let openRefreshTimer = null;
   let disposed = false;
   const refreshing = new Map();
+  const loadingCityIds = new Set();
+  const errorsByCity = new Map();
 
   const loadPromise = (async () => {
     const stored = await ctx.host.storage.getJson(STORAGE_KEY);
@@ -340,7 +340,11 @@ export function activate(ctx) {
   );
 
   const pushState = (extra = {}) => {
-    const message = { type: "state", state: publicState(state, selectedId), ...extra };
+    const message = {
+      type: "state",
+      state: publicState(state, selectedId, Date.now(), { loadingCityIds, errorsByCity }),
+      ...extra,
+    };
     for (const handle of panelHandles()) handle.postMessage(message);
   };
 
@@ -353,27 +357,30 @@ export function activate(ctx) {
   const refreshCity = async (cityId, reason = "manual") => {
     await loadPromise;
     const city = state.cities.find((item) => item.id === cityId);
-    if (!city) return null;
+    if (!city) return { snapshot: null, fresh: false };
     if (refreshing.has(cityId)) return refreshing.get(cityId);
-    pushState({ loadingCityId: cityId, reason });
+    loadingCityIds.add(cityId);
+    errorsByCity.delete(cityId);
+    pushState({ reason });
     const task = (async () => {
+      let result;
       try {
         const snapshot = await fetchWeather(city);
         state.snapshots[city.id] = snapshot;
         await persist();
-        pushState({ refreshedCityId: city.id });
-        return snapshot;
+        result = { snapshot, fresh: true };
       } catch (error) {
-        pushState({
-          error: {
-            cityId: city.id,
-            message: error instanceof Error ? error.message : "날씨를 불러오지 못했어요.",
-          },
-        });
-        return state.snapshots[city.id] || null;
+        errorsByCity.set(
+          city.id,
+          error instanceof Error ? error.message : "날씨를 불러오지 못했어요.",
+        );
+        result = { snapshot: state.snapshots[city.id] || null, fresh: false };
       } finally {
         refreshing.delete(cityId);
+        loadingCityIds.delete(cityId);
+        pushState({ refreshedCityId: city.id });
       }
+      return result;
     })();
     refreshing.set(cityId, task);
     return task;
@@ -386,7 +393,7 @@ export function activate(ctx) {
 
   const ensureFresh = async (city, maxAge = OPEN_REFRESH_MS) => {
     const cached = state.snapshots[city.id];
-    if (cached && Date.now() - cached.updatedAt < maxAge) return cached;
+    if (cached && Date.now() - cached.updatedAt < maxAge) return { snapshot: cached, fresh: true };
     return refreshCity(city.id, "question");
   };
 
@@ -555,9 +562,13 @@ export function activate(ctx) {
     city ||= state.cities.find((item) => item.id === state.primaryId) || null;
     if (!city) return "먼저 Weather 패널에서 관심 도시를 등록해 주세요.";
     try {
-      const snapshot = await ensureFresh(city);
-      if (!snapshot) return `${city.name} 날씨를 불러오지 못했어요. 네트워크를 확인해 주세요.`;
-      return formatDirectAnswer(city, snapshot, dayOffsetInText(text));
+      const registered = state.cities.some((item) => item.id === city.id);
+      const result = registered
+        ? await ensureFresh(city)
+        : { snapshot: await fetchWeather(city), fresh: true };
+      if (!result.snapshot) return `${city.name} 날씨를 불러오지 못했어요. 네트워크를 확인해 주세요.`;
+      const answer = formatDirectAnswer(city, result.snapshot, dayOffsetInText(text));
+      return result.fresh ? answer : `${answer} 마지막으로 확인한 정보예요.`;
     } catch {
       const cached = state.snapshots[city.id];
       return cached

@@ -1,6 +1,6 @@
 id: dap.weather
 name: Weather
-version: 1.0.0
+version: 1.0.1
 manifest_version: 2
 entry: dap_weather.plugin:activate
 description: 관심 도시의 현재 날씨와 3일 예보를 한눈에 보고 DAP와 대화합니다.
