@@ -148,3 +148,8 @@ test("snapshot 없는 선택 도시의 상세 패널이 오류와 재시도 동�
   assert.doesNotMatch(text, /불러오는 중/u);
   assert.equal(harness.elements.detail.children[0].attributes.role, "alert");
 });
+
+test("hidden surface states stay removed from the tray layout", async () => {
+  const css = await readFile(new URL("../ui/weather.css", import.meta.url), "utf8");
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/u);
+});
