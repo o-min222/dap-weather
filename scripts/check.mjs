@@ -24,7 +24,7 @@ for (const path of required) {
 const manifest = await readFile(resolve(root, "plugin.yaml"), "utf8");
 for (const line of [
   "id: dap.weather",
-  "version: 1.0.1",
+  "version: 1.0.2",
   "entry: dap_weather.plugin:activate",
   "min_app_version: 1.3.13",
   "  - storage.private",

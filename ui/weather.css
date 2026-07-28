@@ -114,6 +114,11 @@ h2 { font-size: 16px; letter-spacing: -.02em; }
 }
 .empty-state img { width: 58px; height: 58px; margin-bottom: 9px; }
 .empty-state p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 6px auto 14px; max-width: 290px; }
+.empty-state.offline-state {
+  border-color: rgba(190, 67, 81, .38);
+  background: rgba(255, 239, 241, .72);
+}
+.empty-state.offline-state h2 { color: #a52f3e; }
 .city-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .city-card {
   position: relative;
