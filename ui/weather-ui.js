@@ -64,6 +64,12 @@
 
   const temperatureText = (value) => value === null || value === undefined ? "–" : `${value}°`;
   const weatherCity = (id) => model.cities.find((city) => city.id === id);
+  const cityAvailabilityText = (city, compact = false) => {
+    const error = model.errorsByCity?.[city.id];
+    if (error) return compact ? "업데이트 실패" : `날씨를 불러오지 못했어요 · ${error}`;
+    if (model.loadingCityIds?.includes(city.id)) return compact ? "불러오는 중" : "날씨를 불러오는 중…";
+    return compact ? "정보 없음" : "저장된 날씨가 없어요.";
+  };
   const localTime = (city) => {
     try {
       return new Intl.DateTimeFormat("ko-KR", {
@@ -102,7 +108,7 @@
       el("div", "tray-condition",
         snapshot
           ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · 체감 ${temperatureText(snapshot.apparentTemperature)} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
-          : "날씨를 불러오는 중…"),
+          : cityAvailabilityText(primary)),
     );
     primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label));
     primaryCard.setAttribute("aria-label", `${primary.name} 상세 날씨 보기`);
@@ -116,7 +122,7 @@
       const summary = el("span", "mini-summary");
       summary.append(
         icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label),
-        el("span", "", city.snapshot?.label || (model.loadingCityIds.includes(city.id) ? "불러오는 중" : "정보 없음")),
+        el("span", "", city.snapshot?.label || cityAvailabilityText(city, true)),
       );
       button.append(
         el("span", "", city.name),
@@ -132,7 +138,9 @@
     }
     document.getElementById("tray-updated").textContent = snapshot
       ? `${relativeTime(snapshot.updatedAt)}${snapshot.stale ? " · 오래된 정보" : ""}`
-      : "날씨를 불러오는 중…";
+      : model.errorsByCity?.[primary.id]
+        ? `오프라인 · ${model.errorsByCity[primary.id]}`
+        : cityAvailabilityText(primary);
   }
 
   function card(city, index) {
@@ -161,7 +169,7 @@
       el("div", "city-card-temp", temperatureText(city.snapshot?.temperature)),
       el("div", "city-card-state", city.snapshot
         ? `${city.snapshot.label} · ${temperatureText(city.snapshot.days?.[0]?.low)} / ${temperatureText(city.snapshot.days?.[0]?.high)}`
-        : model.loadingCityIds.includes(city.id) ? "날씨를 불러오는 중…" : "저장된 날씨가 없어요."),
+        : cityAvailabilityText(city)),
     );
     button.onclick = () => send({ type: "selectCity", cityId: city.id });
 
@@ -210,9 +218,21 @@
     if (!city) return;
     const snap = city.snapshot;
     if (!snap) {
-      const loading = el("div", "empty-state");
-      loading.append(el("h2", "", `${city.name} 날씨를 불러오는 중…`));
-      target.append(loading);
+      const unavailable = el("div", `empty-state${model.errorsByCity?.[city.id] ? " offline-state" : ""}`);
+      unavailable.setAttribute("role", model.errorsByCity?.[city.id] ? "alert" : "status");
+      unavailable.append(
+        el("h2", "", model.errorsByCity?.[city.id]
+          ? `${city.name} 날씨를 불러오지 못했어요`
+          : `${city.name} ${cityAvailabilityText(city)}`),
+      );
+      if (model.errorsByCity?.[city.id]) {
+        unavailable.append(el("p", "", model.errorsByCity[city.id]));
+        const retry = el("button", "button primary", "다시 시도");
+        retry.type = "button";
+        retry.onclick = () => send({ type: "refresh", cityId: city.id });
+        unavailable.append(retry);
+      }
+      target.append(unavailable);
       return;
     }
     const scene = el(
