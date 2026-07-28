@@ -104,16 +104,21 @@ test("날짜와 느슨한 도시 이름을 질문에서 추출한다", () => {
 });
 
 test("AI 컨텍스트는 네트워크 없이 관련성 지침과 도시를 300자 이내로 제공한다", () => {
-  const cities = Array.from({ length: 8 }, (_, index) => ({ ...seoul, id: `c${index}`, name: `도시${index}` }));
+  const cities = Array.from({ length: 8 }, (_, index) => ({
+    ...seoul,
+    id: `c${index}`,
+    name: `도시${index}아주긴이름`,
+  }));
   const snapshots = Object.fromEntries(cities.map((city, index) => [
     city.id,
     { ...__test.buildSnapshot(city, samplePayload, Date.now()), temperature: 20 + index },
   ]));
   const context = __test.compactContext({ cities, primaryId: "c0", snapshots });
-  assert.ok(context.includes("관련된"));
+  assert.ok(context.includes("외출"));
   assert.ok(context.includes("무관한 대화에서는 언급 금지"));
-  assert.ok(context.includes("기본 도시0"));
+  assert.ok(context.includes("*도시0"));
   assert.ok(context.includes("도시7"));
+  assert.match(context, /\d{2}:\d{2} (최신|오래됨)/u);
   assert.ok(context.length <= 300);
 });
 
@@ -163,4 +168,54 @@ test("activate는 필요한 DAP 표면과 AI 컨텍스트를 등록하고 정리
   assert.equal(matcher.test("오늘 날씨에 맞는 옷 추천해줘"), false);
   cleanup();
   assert.equal(trayDisposed, true);
+});
+
+test("등록하지 않은 도시의 직접 질문도 geocode 후 즉시 조회한다", async () => {
+  const actions = new Map();
+  const registration = () => ({ dispose() {} });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (target.includes("geocoding-api")) {
+      return {
+        ok: true,
+        async json() {
+          return {
+            results: [{
+              name: "부산",
+              admin1: "부산광역시",
+              country: "대한민국",
+              latitude: 35.1796,
+              longitude: 129.0756,
+              timezone: "Asia/Seoul",
+            }],
+          };
+        },
+      };
+    }
+    return { ok: true, async json() { return samplePayload; } };
+  };
+  const cleanup = activate({
+    actions: {
+      registerAction(spec) {
+        actions.set(spec.id, spec.callback);
+        return registration();
+      },
+    },
+    commands: { addCommand() { return registration(); } },
+    radialMenu: { addItem() { return registration(); } },
+    aiContext: { contribute() { return registration(); } },
+    trayPanel: { register() { return { postMessage() {}, onMessage() { return () => {}; }, dispose() {} }; } },
+    host: {
+      storage: { async getJson() { return null; }, async setJson() {} },
+      windows: { openPalette() { throw new Error("not expected"); } },
+    },
+  });
+  try {
+    const answer = await actions.get("weather")({ text: "부산 내일 날씨 알려줘" });
+    assert.match(answer, /부산 내일 비, 최고 29°C·최저 24°C/u);
+  } finally {
+    cleanup();
+    globalThis.fetch = originalFetch;
+  }
 });

@@ -20,8 +20,14 @@
   const bridge = surface === "tray" ? trayBridge : window.dapPalette;
   const app = document.getElementById("app");
   const liveStatus = document.getElementById("live-status");
-  let model = { cities: [], primaryId: null, selectedId: null, maxCities: 8 };
-  let latestError = null;
+  let model = {
+    cities: [],
+    primaryId: null,
+    selectedId: null,
+    maxCities: 8,
+    loadingCityIds: [],
+    errorsByCity: {},
+  };
   let searchTimer = null;
 
   const el = (tag, className, text) => {
@@ -95,7 +101,7 @@
       el("div", "tray-temp", temperatureText(snapshot?.temperature)),
       el("div", "tray-condition",
         snapshot
-          ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
+          ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · 체감 ${temperatureText(snapshot.apparentTemperature)} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
           : "날씨를 불러오는 중…"),
     );
     primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label));
@@ -107,8 +113,20 @@
     for (const city of model.cities.filter((item) => item.id !== primary.id)) {
       const button = el("button", "mini-city");
       button.type = "button";
-      button.append(el("span", "", city.name), el("strong", "", temperatureText(city.snapshot?.temperature)));
-      button.setAttribute("aria-label", `${city.name} ${temperatureText(city.snapshot?.temperature)} 상세 보기`);
+      const summary = el("span", "mini-summary");
+      summary.append(
+        icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label),
+        el("span", "", city.snapshot?.label || (model.loadingCityIds.includes(city.id) ? "불러오는 중" : "정보 없음")),
+      );
+      button.append(
+        el("span", "", city.name),
+        el("strong", "", temperatureText(city.snapshot?.temperature)),
+        summary,
+      );
+      button.setAttribute(
+        "aria-label",
+        `${city.name} ${temperatureText(city.snapshot?.temperature)} ${city.snapshot?.label || "정보 없음"} 상세 보기`,
+      );
       button.onclick = () => send({ type: "selectCity", cityId: city.id });
       minis.append(button);
     }
@@ -123,6 +141,7 @@
       `city-card kind-${city.snapshot?.kind || "overcast"} flag-${city.snapshot?.temperatureFlag || "normal"}`,
     );
     wrapper.setAttribute("role", "listitem");
+    wrapper.setAttribute("aria-busy", model.loadingCityIds.includes(city.id) ? "true" : "false");
     if (city.id === model.selectedId) wrapper.classList.add("selected");
     if (city.snapshot && !city.snapshot.isDay) wrapper.classList.add("night");
 
@@ -142,7 +161,7 @@
       el("div", "city-card-temp", temperatureText(city.snapshot?.temperature)),
       el("div", "city-card-state", city.snapshot
         ? `${city.snapshot.label} · ${temperatureText(city.snapshot.days?.[0]?.low)} / ${temperatureText(city.snapshot.days?.[0]?.high)}`
-        : "날씨를 불러오는 중…"),
+        : model.loadingCityIds.includes(city.id) ? "날씨를 불러오는 중…" : "저장된 날씨가 없어요."),
     );
     button.onclick = () => send({ type: "selectCity", cityId: city.id });
 
@@ -161,6 +180,9 @@
     down.onclick = () => send({ type: "reorder", cityId: city.id, direction: "down" });
     menu.append(up, down);
     wrapper.append(button, menu);
+    if (model.errorsByCity[city.id]) {
+      wrapper.append(el("p", "city-card-error", model.errorsByCity[city.id]));
+    }
     return wrapper;
   }
 
@@ -253,7 +275,7 @@
     scene.append(actions);
 
     if (snap.stale) scene.append(el("p", "detail-error", "45분 이상 지난 정보예요. 마지막 성공 데이터를 표시하고 있습니다."));
-    if (latestError?.cityId === city.id) scene.append(el("p", "detail-error", latestError.message));
+    if (model.errorsByCity[city.id]) scene.append(el("p", "detail-error", model.errorsByCity[city.id]));
     target.append(scene);
   }
 
@@ -307,15 +329,15 @@
     if (!message || typeof message !== "object") return;
     if (message.type === "state") {
       model = message.state || model;
-      latestError = message.error || (message.refreshedCityId ? null : latestError);
-      app.setAttribute("aria-busy", message.loadingCityId ? "true" : "false");
+      app.setAttribute("aria-busy", model.loadingCityIds?.length ? "true" : "false");
       if (surface === "tray") renderTray();
       else {
         renderPalette();
         if (message.addMode) showSearch(true);
       }
       if (message.notice) announce(message.notice);
-      if (message.error?.message) announce(message.error.message);
+      const cityErrors = Object.values(model.errorsByCity || {});
+      if (cityErrors.length) announce(cityErrors.join(" "));
     } else if (surface === "palette" && message.type === "searchLoading") {
       document.getElementById("search-status").textContent = "도시를 찾는 중…";
       document.getElementById("search-results").replaceChildren();
