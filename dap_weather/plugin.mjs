@@ -593,7 +593,7 @@ export function activate(ctx) {
     label: "날씨",
     actionId: "openPalette",
     priority: 45,
-    icon: "assets/weather.svg",
+    icon: "assets/icon.png",
   });
   ctx.aiContext.contribute({
     id: "weather_snapshot",
