@@ -1,23 +1,7 @@
 (() => {
   "use strict";
 
-  const surface = document.body.dataset.surface;
-  const trayBridge = {
-    postMessage(message) {
-      window.parent.postMessage({ source: "dap-tray-panel", type: "message", message }, "*");
-    },
-    onMessage(handler) {
-      const listener = (event) => {
-        if (event.source !== window.parent) return;
-        const payload = event.data;
-        if (payload?.source !== "dap-host" || payload.type !== "message") return;
-        handler(payload.message);
-      };
-      window.addEventListener("message", listener);
-      return () => window.removeEventListener("message", listener);
-    },
-  };
-  const bridge = surface === "tray" ? trayBridge : window.dapPalette;
+  const bridge = window.dapPalette;
   const app = document.getElementById("app");
   const liveStatus = document.getElementById("live-status");
   let model = {
@@ -64,11 +48,11 @@
 
   const temperatureText = (value) => value === null || value === undefined ? "–" : `${value}°`;
   const weatherCity = (id) => model.cities.find((city) => city.id === id);
-  const cityAvailabilityText = (city, compact = false) => {
+  const cityAvailabilityText = (city) => {
     const error = model.errorsByCity?.[city.id];
-    if (error) return compact ? "업데이트 실패" : `날씨를 불러오지 못했어요 · ${error}`;
-    if (model.loadingCityIds?.includes(city.id)) return compact ? "불러오는 중" : "날씨를 불러오는 중…";
-    return compact ? "정보 없음" : "저장된 날씨가 없어요.";
+    if (error) return `날씨를 불러오지 못했어요 · ${error}`;
+    if (model.loadingCityIds?.includes(city.id)) return "날씨를 불러오는 중…";
+    return "저장된 날씨가 없어요.";
   };
   const localTime = (city) => {
     try {
@@ -82,66 +66,6 @@
       return "";
     }
   };
-
-  function renderTray() {
-    const empty = document.getElementById("tray-empty");
-    const weather = document.getElementById("tray-weather");
-    const primary = weatherCity(model.primaryId) || model.cities[0];
-    empty.hidden = Boolean(primary);
-    weather.hidden = !primary;
-    app.className = "app tray-app";
-    if (!primary) return;
-
-    const snapshot = primary.snapshot;
-    if (snapshot) {
-      app.classList.add(`theme-${snapshot.kind}`);
-      if (!snapshot.isDay) app.classList.add("theme-night");
-      if (snapshot.temperatureFlag !== "normal") app.classList.add(`flag-${snapshot.temperatureFlag}`);
-    }
-
-    const primaryCard = document.getElementById("primary-card");
-    primaryCard.replaceChildren();
-    const copy = el("div");
-    copy.append(
-      el("div", "tray-place", `${primary.name}${localTime(primary) ? ` · ${localTime(primary)}` : ""}`),
-      el("div", "tray-temp", temperatureText(snapshot?.temperature)),
-      el("div", "tray-condition",
-        snapshot
-          ? `${snapshot.label}${snapshot.temperatureFlag === "hot" ? " · 더움" : snapshot.temperatureFlag === "cold" ? " · 추움" : ""} · 체감 ${temperatureText(snapshot.apparentTemperature)} · ${temperatureText(snapshot.days?.[0]?.low)} / ${temperatureText(snapshot.days?.[0]?.high)}`
-          : cityAvailabilityText(primary)),
-    );
-    primaryCard.append(copy, icon(snapshot?.kind, snapshot?.isDay ?? true, snapshot?.label));
-    primaryCard.setAttribute("aria-label", `${primary.name} 상세 날씨 보기`);
-    primaryCard.onclick = () => send({ type: "selectCity", cityId: primary.id });
-
-    const minis = document.getElementById("mini-cities");
-    minis.replaceChildren();
-    for (const city of model.cities.filter((item) => item.id !== primary.id)) {
-      const button = el("button", "mini-city");
-      button.type = "button";
-      const summary = el("span", "mini-summary");
-      summary.append(
-        icon(city.snapshot?.kind, city.snapshot?.isDay ?? true, city.snapshot?.label),
-        el("span", "", city.snapshot?.label || cityAvailabilityText(city, true)),
-      );
-      button.append(
-        el("span", "", city.name),
-        el("strong", "", temperatureText(city.snapshot?.temperature)),
-        summary,
-      );
-      button.setAttribute(
-        "aria-label",
-        `${city.name} ${temperatureText(city.snapshot?.temperature)} ${city.snapshot?.label || "정보 없음"} 상세 보기`,
-      );
-      button.onclick = () => send({ type: "selectCity", cityId: city.id });
-      minis.append(button);
-    }
-    document.getElementById("tray-updated").textContent = snapshot
-      ? `${relativeTime(snapshot.updatedAt)}${snapshot.stale ? " · 오래된 정보" : ""}`
-      : model.errorsByCity?.[primary.id]
-        ? `오프라인 · ${model.errorsByCity[primary.id]}`
-        : cityAvailabilityText(primary);
-  }
 
   function card(city, index) {
     const wrapper = el(
@@ -350,24 +274,20 @@
     if (message.type === "state") {
       model = message.state || model;
       app.setAttribute("aria-busy", model.loadingCityIds?.length ? "true" : "false");
-      if (surface === "tray") renderTray();
-      else {
-        renderPalette();
-        if (message.addMode) showSearch(true);
-      }
+      renderPalette();
       if (message.notice) announce(message.notice);
       const cityErrors = Object.values(model.errorsByCity || {});
       if (cityErrors.length) announce(cityErrors.join(" "));
-    } else if (surface === "palette" && message.type === "searchLoading") {
+    } else if (message.type === "searchLoading") {
       document.getElementById("search-status").textContent = "도시를 찾는 중…";
       document.getElementById("search-results").replaceChildren();
-    } else if (surface === "palette" && message.type === "searchResults") {
+    } else if (message.type === "searchResults") {
       renderSearchResults(message);
-    } else if (surface === "palette" && message.type === "searchError") {
+    } else if (message.type === "searchError") {
       document.getElementById("search-status").textContent = message.message;
     } else if (message.type === "error") {
       announce(message.message || "요청을 처리하지 못했어요.");
-      if (surface === "palette") document.getElementById("search-status").textContent = message.message;
+      document.getElementById("search-status").textContent = message.message;
     }
   }
 
@@ -378,38 +298,31 @@
   }
 
   bridge.onMessage(onMessage);
-  if (surface === "tray") {
-    document.getElementById("refresh-all").onclick = () => send({ type: "refresh" });
-    document.getElementById("open-add").onclick = () => send({ type: "openAddCity" });
-    document.getElementById("tray-empty-add").onclick = () => send({ type: "openAddCity" });
-    document.getElementById("open-details").onclick = () => send({ type: "openDetails", cityId: model.primaryId });
-  } else {
-    document.getElementById("close").onclick = () => window.dapPalette.close();
-    document.getElementById("refresh-all").onclick = () => send({ type: "refresh" });
-    document.getElementById("toggle-search").onclick = () => showSearch();
-    document.getElementById("empty-add").onclick = () => showSearch(true);
-    const form = document.getElementById("search-form");
-    const input = document.getElementById("city-query");
-    const runSearch = () => {
-      const query = input.value.trim();
-      if (query.length < 2) {
-        document.getElementById("search-status").textContent = "두 글자 이상 입력해 주세요.";
-        return;
-      }
-      send({ type: "searchCity", query });
-    };
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      runSearch();
-    };
-    input.oninput = () => {
-      window.clearTimeout(searchTimer);
-      if (input.value.trim().length < 2) return;
-      searchTimer = window.setTimeout(runSearch, 450);
-    };
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") window.dapPalette.close();
-    });
-  }
-  send({ type: "ready", surface });
+  document.getElementById("close").onclick = () => window.dapPalette.close();
+  document.getElementById("refresh-all").onclick = () => send({ type: "refresh" });
+  document.getElementById("toggle-search").onclick = () => showSearch();
+  document.getElementById("empty-add").onclick = () => showSearch(true);
+  const form = document.getElementById("search-form");
+  const input = document.getElementById("city-query");
+  const runSearch = () => {
+    const query = input.value.trim();
+    if (query.length < 2) {
+      document.getElementById("search-status").textContent = "두 글자 이상 입력해 주세요.";
+      return;
+    }
+    send({ type: "searchCity", query });
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    runSearch();
+  };
+  input.oninput = () => {
+    window.clearTimeout(searchTimer);
+    if (input.value.trim().length < 2) return;
+    searchTimer = window.setTimeout(runSearch, 450);
+  };
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") window.dapPalette.close();
+  });
+  send({ type: "ready" });
 })();

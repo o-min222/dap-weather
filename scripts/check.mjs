@@ -8,7 +8,6 @@ const required = [
   "plugin.yaml",
   "dap_weather/plugin.mjs",
   "palette/index.html",
-  "tray/index.html",
   "ui/weather.css",
   "ui/weather-ui.js",
   "assets/icon.png",
@@ -24,21 +23,22 @@ for (const path of required) {
 const manifest = await readFile(resolve(root, "plugin.yaml"), "utf8");
 for (const line of [
   "id: dap.weather",
-  "version: 1.0.4",
+  "version: 1.1.0",
   "entry: dap_weather.plugin:activate",
-  "min_app_version: 1.3.13",
+  "min_app_version: 1.8.0",
   "  - storage.private",
   "  - window.palette",
   "  - weather_snapshot",
-  "  - tray_panel",
+  "  - forecast",
 ]) {
   assert.ok(manifest.includes(line), `plugin.yaml에 '${line}'이 필요합니다.`);
 }
+assert.doesNotMatch(manifest, /tray_panel/u, "트레이 패널은 DAP 1.8.0에서 없어졌습니다.");
 
 const entry = await readFile(resolve(root, "dap_weather/plugin.mjs"), "utf8");
 assert.doesNotMatch(entry, /^\s*import\s+.+from\s+["'][^./]/mu, "plugin.mjs에는 bare import를 사용할 수 없습니다.");
 assert.match(entry, /export function activate\(ctx\)/u);
-assert.match(entry, /ctx\.trayPanel\?\.register/u);
+assert.match(entry, /ctx\.tools\?\.register/u);
 assert.match(entry, /ctx\.aiContext\.contribute/u);
 assert.match(entry, /icon:\s*"assets\/icon\.png"/u, "래디얼 메뉴는 assets/icon.png를 사용해야 합니다.");
 
@@ -50,7 +50,7 @@ assert.equal(icon.readUInt32BE(20), 512, "assets/icon.png 높이는 512여야 �
 assert.equal(icon[25], 6, "assets/icon.png는 투명 모서리를 위한 RGBA여야 합니다.");
 assert.ok(icon.length <= 512 * 1024, "assets/icon.png는 512 KiB 이하여야 합니다.");
 
-for (const page of ["palette/index.html", "tray/index.html"]) {
+for (const page of ["palette/index.html"]) {
   const html = await readFile(resolve(root, page), "utf8");
   assert.doesNotMatch(html, /https?:\/\//u, `${page}는 외부 리소스를 로드하면 안 됩니다.`);
   assert.match(html, /\.\.\/ui\/weather-ui\.js/u);

@@ -130,23 +130,13 @@ test("직접 답변에 체감온도, 상태와 강수확률을 포함한다", ()
 
 test("activate는 필요한 DAP 표면과 AI 컨텍스트를 등록하고 정리한다", async () => {
   const registrations = [];
-  let trayDisposed = false;
   const registration = () => ({ dispose() {} });
   const ctx = {
     actions: { registerAction(spec) { registrations.push(["action", spec]); return registration(); } },
     commands: { addCommand(spec) { registrations.push(["command", spec]); return registration(); } },
     radialMenu: { addItem(spec) { registrations.push(["radial", spec]); return registration(); } },
     aiContext: { contribute(spec) { registrations.push(["context", spec]); return registration(); } },
-    trayPanel: {
-      register(spec) {
-        registrations.push(["tray", spec]);
-        return {
-          postMessage() {},
-          onMessage() { return () => {}; },
-          dispose() { trayDisposed = true; },
-        };
-      },
-    },
+    tools: { register(spec) { registrations.push(["tool", spec]); return registration(); } },
     host: {
       storage: {
         async getJson() { return null; },
@@ -159,7 +149,7 @@ test("activate는 필요한 DAP 표면과 AI 컨텍스트를 등록하고 정리
   };
   const cleanup = activate(ctx);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.ok(registrations.some(([type, spec]) => type === "tray" && spec.page === "tray/index.html"));
+  assert.ok(registrations.some(([type, spec]) => type === "tool" && spec.id === "forecast" && spec.readOnly === true));
   assert.ok(registrations.some(([type, spec]) => type === "context" && spec.id === "weather_snapshot"));
   assert.ok(registrations.some(([type, spec]) => type === "radial" && spec.actionId === "openPalette"));
   const command = registrations.find(([type]) => type === "command")[1];
@@ -167,7 +157,6 @@ test("activate는 필요한 DAP 표면과 AI 컨텍스트를 등록하고 정리
   assert.equal(matcher.test("부산 내일 날씨 알려줘"), true);
   assert.equal(matcher.test("오늘 날씨에 맞는 옷 추천해줘"), false);
   cleanup();
-  assert.equal(trayDisposed, true);
 });
 
 test("등록하지 않은 도시의 직접 질문도 geocode 후 즉시 조회한다", async () => {
@@ -205,7 +194,6 @@ test("등록하지 않은 도시의 직접 질문도 geocode 후 즉시 조회�
     commands: { addCommand() { return registration(); } },
     radialMenu: { addItem() { return registration(); } },
     aiContext: { contribute() { return registration(); } },
-    trayPanel: { register() { return { postMessage() {}, onMessage() { return () => {}; }, dispose() {} }; } },
     host: {
       storage: { async getJson() { return null; }, async setJson() {} },
       windows: { openPalette() { throw new Error("not expected"); } },
