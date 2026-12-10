@@ -219,3 +219,55 @@ test("등록하지 않은 도시의 직접 질문도 geocode 후 즉시 조회�
     globalThis.fetch = originalFetch;
   }
 });
+
+test("forecast는 네트워크를 기다리지 않고 저장된 도시를 돌려주며 15분 지난 도시에 stale을 붙인다", async () => {
+  const now = Date.now();
+  const busan = { ...seoul, id: "35.1796,129.0756", name: "부산", admin1: "부산광역시", latitude: 35.1796, longitude: 129.0756 };
+  const stored = {
+    cities: [seoul, busan],
+    primaryId: seoul.id,
+    snapshots: {
+      [seoul.id]: __test.buildSnapshot(seoul, samplePayload, now),
+      [busan.id]: __test.buildSnapshot(busan, samplePayload, now - 16 * 60 * 1000),
+    },
+  };
+  const tools = [];
+  const registration = () => ({ dispose() {} });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {});
+  const cleanup = activate({
+    actions: { registerAction() { return registration(); } },
+    commands: { addCommand() { return registration(); } },
+    radialMenu: { addItem() { return registration(); } },
+    aiContext: { contribute() { return registration(); } },
+    tools: { register(spec) { tools.push(spec); return registration(); } },
+    host: {
+      storage: { async getJson() { return stored; }, async setJson() {} },
+      windows: { openPalette() { throw new Error("not expected"); } },
+    },
+  });
+  const withinBudget = (promise) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("forecast가 1초 안에 답하지 않았어요")), 1_000).unref()),
+  ]);
+  try {
+    const forecast = tools.find((spec) => spec.id === "forecast");
+    const all = await withinBudget(forecast.run({}));
+    assert.deepEqual(
+      all.cities.map((city) => [city.name, city.primary, city.stale, city.temperature, city.days[1]?.label]),
+      [["서울", true, false, 32, "비"], ["부산", false, true, 32, "비"]],
+    );
+    assert.equal(all.cities[0].updatedAt, new Date(now).toISOString());
+    assert.doesNotMatch(JSON.stringify(all), /126\.9784|129\.0756/u, "도시 좌표는 결과에 없다");
+
+    const one = await withinBudget(forecast.run({ city: "부산" }));
+    assert.deepEqual(one.cities.map((city) => city.name), ["부산"]);
+
+    const missing = await withinBudget(forecast.run({ city: "도쿄" }));
+    assert.deepEqual(missing.cities, []);
+    assert.match(missing.error, /등록한 도시/u);
+  } finally {
+    cleanup();
+    globalThis.fetch = originalFetch;
+  }
+});
