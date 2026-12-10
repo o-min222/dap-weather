@@ -312,13 +312,39 @@ function formatDirectAnswer(city, snapshot, dayOffset) {
   return `${city.name} ${dayLabels[dayOffset]} ${day.label}, 최고 ${day.high}°C·최저 ${day.low}°C${rain}예요.`;
 }
 
+// Cards bind to these field names, so the shape stays explicit instead of spreading the stored snapshot
+// (which also carries the city's coordinates in cityId).
+function forecastCity(city, primary, snapshot, stale) {
+  return {
+    name: city.name,
+    region: city.admin1,
+    country: city.country,
+    primary,
+    updatedAt: snapshot ? new Date(snapshot.updatedAt).toISOString() : null,
+    stale,
+    temperature: snapshot?.temperature ?? null,
+    apparentTemperature: snapshot?.apparentTemperature ?? null,
+    label: snapshot?.label ?? null,
+    kind: snapshot?.kind ?? null,
+    humidity: snapshot?.humidity ?? null,
+    windSpeed: snapshot?.windSpeed ?? null,
+    precipitationProbability: snapshot?.precipitationProbability ?? null,
+    days: (snapshot?.days || []).map((day) => ({
+      date: day.date,
+      label: day.label,
+      kind: day.kind,
+      high: day.high,
+      low: day.low,
+      precipitationProbability: day.precipitationProbability,
+    })),
+  };
+}
+
 export function activate(ctx) {
   let state = normalizeState(null);
   let selectedId = null;
   let palette = null;
-  let trayPanel = null;
   let paletteOff = null;
-  let trayOff = null;
   let openRefreshTimer = null;
   let disposed = false;
   const refreshing = new Map();
@@ -335,7 +361,7 @@ export function activate(ctx) {
     await ctx.host.storage.setJson(STORAGE_KEY, state);
   };
 
-  const panelHandles = () => [palette, trayPanel].filter(
+  const panelHandles = () => [palette].filter(
     (handle) => handle && (typeof handle.isDestroyed !== "function" || !handle.isDestroyed()),
   );
 
@@ -414,7 +440,7 @@ export function activate(ctx) {
     }
   };
 
-  const openPalette = async (cityId = null, addMode = false) => {
+  const openPalette = async (cityId = null) => {
     await loadPromise;
     selectedId = state.cities.some((city) => city.id === cityId) ? cityId : state.primaryId;
     if (!palette || palette.isDestroyed()) {
@@ -436,7 +462,7 @@ export function activate(ctx) {
     palette.show();
     palette.focus?.();
     setOpenRefresh(true);
-    pushTo(palette, { type: "state", state: publicState(state, selectedId), addMode });
+    pushTo(palette, { type: "state", state: publicState(state, selectedId) });
     void refreshAll("palette-open");
   };
 
@@ -524,17 +550,10 @@ export function activate(ctx) {
         const cityId = typeof message.cityId === "string" ? message.cityId : "";
         if (state.cities.some((city) => city.id === cityId)) {
           selectedId = cityId;
-          if (handle === trayPanel) await openPalette(cityId);
-          else pushState();
+          pushState();
         }
         break;
       }
-      case "openDetails":
-        await openPalette(typeof message.cityId === "string" ? message.cityId : null);
-        break;
-      case "openAddCity":
-        await openPalette(null, true);
-        break;
       case "refresh":
         if (typeof message.cityId === "string") await refreshCity(message.cityId, "manual");
         else await refreshAll("manual");
@@ -603,15 +622,36 @@ export function activate(ctx) {
     },
   });
 
-  if (ctx.trayPanel?.register) {
-    trayPanel = ctx.trayPanel.register({
-      id: "weather-summary",
-      page: "tray/index.html",
-      height: 310,
-      priority: 10,
-    });
-    trayOff = trayPanel.onMessage((message) => void onPanelMessage(message, trayPanel));
-  }
+  // A card refresh calls this without a model and the host cuts it at 5 seconds, so it answers from
+  // the stored snapshots and refetches an older city in the background instead of waiting on the network.
+  ctx.tools?.register({
+    id: "forecast",
+    description: "등록한 관심 도시들의 지금 날씨와 3일 예보를 돌려준다(기온 °C, 바람 km/h, 강수확률 %). city를 주면 등록한 도시 중 그 이름의 도시만 준다. 저장된 값을 바로 주며, 15분보다 오래된 도시는 stale: true를 붙이고 뒤에서 다시 받는다.",
+    input: {
+      city: { type: "string", description: "등록한 도시 이름(예: 서울). 비우면 모든 도시" },
+    },
+    readOnly: true,
+    run: async (input) => {
+      await loadPromise;
+      const query = typeof input?.city === "string" ? input.city.trim() : "";
+      const cities = query ? [extractRequestedCity(query, state.cities)].filter(Boolean) : state.cities;
+      if (cities.length === 0) {
+        return {
+          cities: [],
+          error: query ? "등록한 도시 중에 그 도시가 없어요." : "먼저 Weather 패널에서 관심 도시를 등록해 주세요.",
+        };
+      }
+      const now = Date.now();
+      return {
+        cities: cities.map((city) => {
+          const snapshot = state.snapshots[city.id];
+          const stale = !snapshot || now - snapshot.updatedAt >= OPEN_REFRESH_MS;
+          if (stale) void refreshCity(city.id, "tool");
+          return forecastCity(city, city.id === state.primaryId, snapshot, stale);
+        }),
+      };
+    },
+  });
 
   const backgroundTimer = setInterval(() => void refreshAll("background"), BACKGROUND_REFRESH_MS);
   backgroundTimer.unref?.();
@@ -625,9 +665,7 @@ export function activate(ctx) {
     clearInterval(backgroundTimer);
     if (openRefreshTimer) clearInterval(openRefreshTimer);
     paletteOff?.();
-    trayOff?.();
     palette?.close();
-    trayPanel?.dispose?.();
   };
 }
 
